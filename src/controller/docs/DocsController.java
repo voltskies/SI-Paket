@@ -1,8 +1,7 @@
 package controller.docs;
 
 import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpHandler;
-import util.JsonUtil;
+import controller.BaseController;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -10,36 +9,31 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 
-public class DocsController implements HttpHandler {
+public class DocsController extends BaseController {
 
     private static final String OPENAPI_PATH = "src/docs/openapi.json";
     private static String cachedSpec = null;
 
     @Override
-    public void handle(HttpExchange exchange) throws IOException {
+    protected void handleInternal(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         String path = exchange.getRequestURI().getPath();
 
-        controller.AppServer.setCorsHeaders(exchange);
+        sendCors(exchange);
 
         if ("OPTIONS".equals(method)) {
             exchange.sendResponseHeaders(204, -1);
             return;
         }
 
-        try {
-            if ("/api-docs".equals(path) || "/api-docs.json".equals(path)) {
-                serveOpenApiSpec(exchange);
-            } else if ("/docs".equals(path) || "/docs/".equals(path)) {
-                serveSwaggerUi(exchange);
-            } else if (path.startsWith("/docs/")) {
-                serveSwaggerUiStatic(exchange, path);
-            } else {
-                sendResponse(exchange, 404, "{\"success\":false,\"message\":\"Endpoint tidak ditemukan\",\"status\":404}");
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
-            sendResponse(exchange, 500, "{\"success\":false,\"message\":\"Internal server error: " + e.getMessage() + "\",\"status\":500}");
+        if ("/api-docs".equals(path) || "/api-docs.json".equals(path)) {
+            serveOpenApiSpec(exchange);
+        } else if ("/docs".equals(path) || "/docs/".equals(path)) {
+            serveSwaggerUi(exchange);
+        } else if (path.startsWith("/docs/")) {
+            serveSwaggerUiStatic(exchange, path);
+        } else {
+            sendResponse(exchange, 404, "{\"success\":false,\"message\":\"Endpoint tidak ditemukan\",\"status\":404}");
         }
     }
 

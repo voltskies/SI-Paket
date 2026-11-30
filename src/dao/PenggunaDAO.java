@@ -5,6 +5,9 @@ import model.Pengguna.User;
 import model.Pengguna.PetugasGudang;
 import model.Pengguna.Kurir;
 import util.DatabaseConnection;
+import util.TransactionUtil;
+import exception.ConflictException;
+import exception.DatabaseException;
 
 import org.mindrot.jbcrypt.BCrypt;
 
@@ -15,12 +18,15 @@ import java.util.List;
 public class PenggunaDAO {
 
     private Connection getConn() {
-        return DatabaseConnection.getInstance().getConnection();
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+        if (conn == null) {
+            throw new DatabaseException("Koneksi database tidak tersedia");
+        }
+        return conn;
     }
 
     public Pengguna findByEmail(String email) {
         Connection conn = getConn();
-        if (conn == null) return null;
         
         String sql = "SELECT * FROM pengguna WHERE email = ?";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -30,14 +36,13 @@ public class PenggunaDAO {
                 return mapToPengguna(rs);
             }
         } catch (SQLException e) {
-            System.err.println("[PenggunaDAO] Error findByEmail: " + e.getMessage());
+            throw new DatabaseException("Error findByEmail: " + e.getMessage(), e);
         }
         return null;
     }
 
     public Pengguna findById(int id) {
         Connection conn = getConn();
-        if (conn == null) return null;
         
         String sql = "SELECT * FROM pengguna WHERE id_pengguna = ?";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -47,14 +52,13 @@ public class PenggunaDAO {
                 return mapToPengguna(rs);
             }
         } catch (SQLException e) {
-            System.err.println("[PenggunaDAO] Error findById: " + e.getMessage());
+            throw new DatabaseException("Error findById: " + e.getMessage(), e);
         }
         return null;
     }
 
     public Pengguna findWithRole(int idPengguna) {
         Connection conn = getConn();
-        if (conn == null) return null;
         
         String sql = "SELECT p.*, " +
                      "u.no_telp, " +
@@ -72,7 +76,7 @@ public class PenggunaDAO {
                 return mapToPenggunaWithRole(rs);
             }
         } catch (SQLException e) {
-            System.err.println("[PenggunaDAO] Error findWithRole: " + e.getMessage());
+            throw new DatabaseException("Error findWithRole: " + e.getMessage(), e);
         }
         return null;
     }
@@ -80,7 +84,6 @@ public class PenggunaDAO {
     public List<Pengguna> findAllKurir(boolean tersediaOnly) {
         List<Pengguna> kurirList = new ArrayList<>();
         Connection conn = getConn();
-        if (conn == null) return kurirList;
         
         StringBuilder sql = new StringBuilder(
             "SELECT p.*, k.plat_kendaraan, k.status_ketersediaan " +
@@ -96,48 +99,42 @@ public class PenggunaDAO {
                 kurirList.add(mapToPenggunaWithRole(rs));
             }
         } catch (SQLException e) {
-            System.err.println("[PenggunaDAO] Error findAllKurir: " + e.getMessage());
+            throw new DatabaseException("Error findAllKurir: " + e.getMessage(), e);
         }
         return kurirList;
     }
 
     public int register(Pengguna pengguna) {
         Connection conn = getConn();
-        if (conn == null) return -1;
         
         String sqlPengguna = "INSERT INTO pengguna (nama_lengkap, email, password, role) VALUES (?, ?, ?, ?)";
         try {
-            conn.setAutoCommit(false);
+            final int[] newId = {-1};
+            TransactionUtil.executeInTransaction(conn, tx -> {
+                String hashedPassword = BCrypt.hashpw(pengguna.getPassword(), BCrypt.gensalt());
+                try (PreparedStatement stmt = tx.prepareStatement(sqlPengguna, Statement.RETURN_GENERATED_KEYS)) {
+                    stmt.setString(1, pengguna.getNamaLengkap());
+                    stmt.setString(2, pengguna.getEmail());
+                    stmt.setString(3, hashedPassword);
+                    stmt.setString(4, pengguna.getRole());
+                    stmt.executeUpdate();
 
-            String hashedPassword = BCrypt.hashpw(pengguna.getPassword(), BCrypt.gensalt());
-            try (PreparedStatement stmt = conn.prepareStatement(sqlPengguna, Statement.RETURN_GENERATED_KEYS)) {
-                stmt.setString(1, pengguna.getNamaLengkap());
-                stmt.setString(2, pengguna.getEmail());
-                stmt.setString(3, hashedPassword);
-                stmt.setString(4, pengguna.getRole());
-                stmt.executeUpdate();
-
-                ResultSet rs = stmt.getGeneratedKeys();
-                if (rs.next()) {
-                    int idPengguna = rs.getInt(1);
-                    pengguna.setIdPengguna(idPengguna);
-
-                    insertSubTable(conn, pengguna);
-                    conn.commit();
-                    return idPengguna;
+                    ResultSet rs = stmt.getGeneratedKeys();
+                    if (rs.next()) {
+                        int idPengguna = rs.getInt(1);
+                        pengguna.setIdPengguna(idPengguna);
+                        insertSubTable(tx, pengguna);
+                        newId[0] = idPengguna;
+                    }
                 }
+            });
+            return newId[0];
+        } catch (DatabaseException e) {
+            if (e.getCause() instanceof SQLIntegrityConstraintViolationException) {
+                throw new ConflictException("Email sudah terdaftar");
             }
-        } catch (SQLException e) {
-            System.err.println("[PenggunaDAO] Error register: " + e.getMessage());
-            if (conn != null) {
-                try { conn.rollback(); } catch (SQLException ex) { }
-            }
-        } finally {
-            if (conn != null) {
-                try { conn.setAutoCommit(true); } catch (SQLException e) { }
-            }
+            throw e;
         }
-        return -1;
     }
 
     private void insertSubTable(Connection conn, Pengguna pengguna) throws SQLException {
@@ -174,7 +171,6 @@ public class PenggunaDAO {
 
     public boolean updateKurirAvailability(int idKurir, boolean status) {
         Connection conn = getConn();
-        if (conn == null) return false;
         
         String sql = "UPDATE kurir SET status_ketersediaan = ? WHERE id_pengguna = ?";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -182,9 +178,8 @@ public class PenggunaDAO {
             stmt.setInt(2, idKurir);
             return stmt.executeUpdate() > 0;
         } catch (SQLException e) {
-            System.err.println("[PenggunaDAO] Error updateKurirAvailability: " + e.getMessage());
+            throw new DatabaseException("Error updateKurirAvailability: " + e.getMessage(), e);
         }
-        return false;
     }
 
     private Pengguna mapToPengguna(ResultSet rs) throws SQLException {
@@ -255,7 +250,6 @@ public class PenggunaDAO {
 
     public boolean verifyPassword(String email, String plainPassword) {
         Connection conn = getConn();
-        if (conn == null) return false;
 
         String sql = "SELECT password FROM pengguna WHERE email = ?";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -266,7 +260,7 @@ public class PenggunaDAO {
                 return BCrypt.checkpw(plainPassword, hashedPassword);
             }
         } catch (SQLException e) {
-            System.err.println("[PenggunaDAO] Error verifyPassword: " + e.getMessage());
+            throw new DatabaseException("Error verifyPassword: " + e.getMessage(), e);
         }
         return false;
     }

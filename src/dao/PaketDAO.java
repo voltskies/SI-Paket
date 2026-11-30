@@ -6,6 +6,7 @@ import model.Paket.PaketReguler;
 import model.Paket.PaketExpress;
 import model.Pengguna.Kurir;
 import util.DatabaseConnection;
+import exception.DatabaseException;
 
 import java.sql.*;
 import java.time.LocalDateTime;
@@ -15,12 +16,15 @@ import java.util.List;
 public class PaketDAO {
 
     private Connection getConn() {
-        return DatabaseConnection.getInstance().getConnection();
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+        if (conn == null) {
+            throw new DatabaseException("Koneksi database tidak tersedia");
+        }
+        return conn;
     }
 
     public Paket findByResi(String noResi) {
         Connection conn = getConn();
-        if (conn == null) return null;
         
         String sql = "SELECT p.*, " +
                      "ku.plat_kendaraan, ku.status_ketersediaan " +
@@ -36,7 +40,7 @@ public class PaketDAO {
                 return paket;
             }
         } catch (SQLException e) {
-            System.err.println("[PaketDAO] Error findByResi: " + e.getMessage());
+            throw new DatabaseException("Error findByResi: " + e.getMessage(), e);
         }
         return null;
     }
@@ -44,7 +48,6 @@ public class PaketDAO {
     public List<Paket> findByPenggunaId(int idPengguna) {
         List<Paket> paketList = new ArrayList<>();
         Connection conn = getConn();
-        if (conn == null) return paketList;
         
         String sql = "SELECT p.*, " +
                      "ku.plat_kendaraan, ku.status_ketersediaan " +
@@ -60,7 +63,7 @@ public class PaketDAO {
                 paketList.add(paket);
             }
         } catch (SQLException e) {
-            System.err.println("[PaketDAO] Error findByPenggunaId: " + e.getMessage());
+            throw new DatabaseException("Error findByPenggunaId: " + e.getMessage(), e);
         }
         return paketList;
     }
@@ -68,7 +71,6 @@ public class PaketDAO {
     public List<Paket> findByKurirId(int idKurir, String statusFilter) {
         List<Paket> paketList = new ArrayList<>();
         Connection conn = getConn();
-        if (conn == null) return paketList;
         
         StringBuilder sql = new StringBuilder(
             "SELECT p.*, " +
@@ -93,7 +95,7 @@ public class PaketDAO {
                 paketList.add(paket);
             }
         } catch (SQLException e) {
-            System.err.println("[PaketDAO] Error findByKurirId: " + e.getMessage());
+            throw new DatabaseException("Error findByKurirId: " + e.getMessage(), e);
         }
         return paketList;
     }
@@ -101,7 +103,6 @@ public class PaketDAO {
     public List<Paket> findAll(String statusFilter, String jenisFilter) {
         List<Paket> paketList = new ArrayList<>();
         Connection conn = getConn();
-        if (conn == null) return paketList;
         
         StringBuilder sql = new StringBuilder(
             "SELECT p.*, " +
@@ -133,104 +134,127 @@ public class PaketDAO {
                 paketList.add(paket);
             }
         } catch (SQLException e) {
-            System.err.println("[PaketDAO] Error findAll: " + e.getMessage());
+            throw new DatabaseException("Error findAll: " + e.getMessage(), e);
         }
         return paketList;
     }
 
     public boolean insert(Paket paket) {
         Connection conn = getConn();
-        if (conn == null) return false;
         
         String sql = "INSERT INTO paket (no_resi, id_pengguna, id_kurir, nama_penerima, alamat_asal, alamat_tujuan, " +
                      "berat_kg, status_terkini, jenis_paket, tarif_dasar, biaya_prioritas) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, paket.getNoResi());
-            stmt.setInt(2, paket.getIdPengguna());
-            stmt.setObject(3, paket.getIdKurir());
-            stmt.setString(4, paket.getNamaPenerima());
-            stmt.setString(5, paket.getAlamatAsal());
-            stmt.setString(6, paket.getAlamatTujuan());
-            stmt.setDouble(7, paket.getBeratKg());
-            stmt.setString(8, paket.getStatusTerkini());
-            stmt.setString(9, paket.getJenisPaket());
-            stmt.setDouble(10, paket.getTarifDasar());
-            stmt.setDouble(11, paket.getBiayaPrioritas());
+        try {
+            final boolean[] inserted = {false};
+            util.TransactionUtil.executeInTransaction(conn, tx -> {
+                try (PreparedStatement stmt = tx.prepareStatement(sql)) {
+                    stmt.setString(1, paket.getNoResi());
+                    stmt.setInt(2, paket.getIdPengguna());
+                    stmt.setObject(3, paket.getIdKurir());
+                    stmt.setString(4, paket.getNamaPenerima());
+                    stmt.setString(5, paket.getAlamatAsal());
+                    stmt.setString(6, paket.getAlamatTujuan());
+                    stmt.setDouble(7, paket.getBeratKg());
+                    stmt.setString(8, paket.getStatusTerkini());
+                    stmt.setString(9, paket.getJenisPaket());
+                    stmt.setDouble(10, paket.getTarifDasar());
+                    stmt.setDouble(11, paket.getBiayaPrioritas());
 
-            int rows = stmt.executeUpdate();
-            if (rows > 0) {
-                RiwayatPelacakan riwayat = new RiwayatPelacakan(
-                    paket.getNoResi(),
-                    paket.getIdPengguna(),
-                    "Paket diterima di gudang pengirim",
-                    paket.getAlamatAsal()
-                );
-                new RiwayatPelacakanDAO().insert(riwayat);
-            }
-            return rows > 0;
-        } catch (SQLException e) {
-            System.err.println("[PaketDAO] Error insert: " + e.getMessage());
+                    int rows = stmt.executeUpdate();
+                    inserted[0] = rows > 0;
+                    if (rows > 0) {
+                        RiwayatPelacakan riwayat = new RiwayatPelacakan(
+                            paket.getNoResi(),
+                            paket.getIdPengguna(),
+                            "Paket diterima di gudang pengirim",
+                            paket.getAlamatAsal()
+                        );
+                        new RiwayatPelacakanDAO().insert(riwayat, tx);
+                    }
+                }
+            });
+            return inserted[0];
+        } catch (DatabaseException e) {
+            throw e;
         }
-        return false;
     }
 
     public boolean updateStatus(String noResi, String status) {
         Connection conn = getConn();
-        if (conn == null) return false;
-        
+        try {
+            return updateStatusWithConnection(conn, noResi, status);
+        } catch (SQLException e) {
+            throw new DatabaseException("Error updateStatus: " + e.getMessage(), e);
+        }
+    }
+
+    public boolean updateStatus(String noResi, String status, Connection conn) throws SQLException {
+        return updateStatusWithConnection(conn, noResi, status);
+    }
+
+    private boolean updateStatusWithConnection(Connection conn, String noResi, String status) throws SQLException {
         String sql = "UPDATE paket SET status_terkini = ? WHERE no_resi = ?";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setString(1, status);
             stmt.setString(2, noResi);
             return stmt.executeUpdate() > 0;
-        } catch (SQLException e) {
-            System.err.println("[PaketDAO] Error updateStatus: " + e.getMessage());
         }
-        return false;
     }
 
     public boolean updateKurir(String noResi, int idKurir) {
         Connection conn = getConn();
-        if (conn == null) return false;
-        
+        try {
+            return updateKurirWithConnection(conn, noResi, idKurir);
+        } catch (SQLException e) {
+            throw new DatabaseException("Error updateKurir: " + e.getMessage(), e);
+        }
+    }
+
+    public boolean updateKurir(String noResi, int idKurir, Connection conn) throws SQLException {
+        return updateKurirWithConnection(conn, noResi, idKurir);
+    }
+
+    private boolean updateKurirWithConnection(Connection conn, String noResi, int idKurir) throws SQLException {
         String sql = "UPDATE paket SET id_kurir = ? WHERE no_resi = ?";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, idKurir);
             stmt.setString(2, noResi);
             return stmt.executeUpdate() > 0;
-        } catch (SQLException e) {
-            System.err.println("[PaketDAO] Error updateKurir: " + e.getMessage());
         }
-        return false;
     }
 
     public boolean updatePosTransit(String noResi, String posBaru) {
         Connection conn = getConn();
-        if (conn == null) return false;
-        
+        try {
+            return updatePosTransitWithConnection(conn, noResi, posBaru);
+        } catch (SQLException e) {
+            throw new DatabaseException("Error updatePosTransit: " + e.getMessage(), e);
+        }
+    }
+
+    public boolean updatePosTransit(String noResi, String posBaru, Connection conn) throws SQLException {
+        return updatePosTransitWithConnection(conn, noResi, posBaru);
+    }
+
+    private boolean updatePosTransitWithConnection(Connection conn, String noResi, String posBaru) throws SQLException {
         String sql = "UPDATE paket SET status_terkini = ? WHERE no_resi = ?";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setString(1, "Transit ke " + posBaru);
             stmt.setString(2, noResi);
             return stmt.executeUpdate() > 0;
-        } catch (SQLException e) {
-            System.err.println("[PaketDAO] Error updatePosTransit: " + e.getMessage());
         }
-        return false;
     }
 
     public boolean delete(String noResi) {
         Connection conn = getConn();
-        if (conn == null) return false;
         
         String sql = "DELETE FROM paket WHERE no_resi = ?";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setString(1, noResi);
             return stmt.executeUpdate() > 0;
         } catch (SQLException e) {
-            System.err.println("[PaketDAO] Error delete: " + e.getMessage());
+            throw new DatabaseException("Error delete: " + e.getMessage(), e);
         }
-        return false;
     }
 
     private Paket mapToPaket(ResultSet rs) throws SQLException {
@@ -256,7 +280,6 @@ public class PaketDAO {
         paket.setBiayaPrioritas(rs.getDouble("biaya_prioritas"));
         paket.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
 
-        // Set kurir if available
         String platKendaraan = rs.getString("plat_kendaraan");
         if (platKendaraan != null) {
             Kurir kurir = new Kurir();

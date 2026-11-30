@@ -3,12 +3,16 @@ package controller;
 import dao.PenggunaDAO;
 import dao.PaketDAO;
 import dao.RiwayatPelacakanDAO;
+import exception.DatabaseException;
 import model.Paket.Paket;
 import model.Paket.PaketReguler;
 import model.Paket.PaketExpress;
 import model.Pengguna.Pengguna;
 import model.Layanan.RiwayatPelacakan;
+import util.DatabaseConnection;
+import util.TransactionUtil;
 
+import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,6 +26,14 @@ public class Manajemen {
         this.penggunaDAO = new PenggunaDAO();
         this.paketDAO = new PaketDAO();
         this.riwayatDAO = new RiwayatPelacakanDAO();
+    }
+
+    private Connection getConn() {
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+        if (conn == null) {
+            throw new DatabaseException("Koneksi database tidak tersedia");
+        }
+        return conn;
     }
 
     public static synchronized Manajemen getInstance() {
@@ -118,12 +130,16 @@ public class Manajemen {
     }
 
     public boolean updateStatusPaket(String noResi, String status, int idUser, String lokasi, String deskripsi) {
-        boolean updated = paketDAO.updateStatus(noResi, status);
-        if (updated) {
-            riwayatDAO.insertTrackingLog(noResi, idUser, deskripsi, lokasi);
-            return true;
-        }
-        return false;
+        Connection conn = getConn();
+        final boolean[] result = {false};
+        TransactionUtil.executeInTransaction(conn, tx -> {
+            boolean updated = paketDAO.updateStatus(noResi, status, tx);
+            if (updated) {
+                riwayatDAO.insert(new RiwayatPelacakan(noResi, idUser, deskripsi, lokasi), tx);
+                result[0] = true;
+            }
+        });
+        return result[0];
     }
 
     public boolean assignKurir(String noResi, int idKurir) {
@@ -131,12 +147,16 @@ public class Manajemen {
     }
 
     public boolean updatePosTransit(String noResi, String posBaru, int idPetugas) {
-        boolean updated = paketDAO.updatePosTransit(noResi, posBaru);
-        if (updated) {
-            riwayatDAO.insertTrackingLog(noResi, idPetugas, "Paket transit di " + posBaru, posBaru);
-            return true;
-        }
-        return false;
+        Connection conn = getConn();
+        final boolean[] result = {false};
+        TransactionUtil.executeInTransaction(conn, tx -> {
+            boolean updated = paketDAO.updatePosTransit(noResi, posBaru, tx);
+            if (updated) {
+                riwayatDAO.insert(new RiwayatPelacakan(noResi, idPetugas, "Paket transit di " + posBaru, posBaru), tx);
+                result[0] = true;
+            }
+        });
+        return result[0];
     }
 
     public boolean hapusPaket(String noResi) {

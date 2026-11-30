@@ -1,76 +1,75 @@
 package controller.gudang;
 
 import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpHandler;
+import controller.BaseController;
 import controller.Manajemen;
 import dto.ErrorResponse;
-import dto.PaketRequest;
 import dto.PaketResponse;
+import exception.AuthException;
+import exception.ForbiddenException;
+import exception.NotFoundException;
+import exception.ValidationException;
 import filter.AuthFilter;
 import model.Paket.Paket;
 import model.Paket.PaketExpress;
 import model.Paket.PaketReguler;
-import util.JsonUtil;
+import util.HttpUtil;
+import util.JwtUtil;
 
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.stream.Collectors;
 
-public class GudangController implements HttpHandler {
+public class GudangController extends BaseController {
 
     private final Manajemen manajemen = Manajemen.getInstance();
 
     @Override
-    public void handle(HttpExchange exchange) throws IOException {
+    protected void handleInternal(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         String path = exchange.getRequestURI().getPath();
 
-        try {
-            if ("OPTIONS".equals(method)) {
-                setCorsHeaders(exchange);
-                exchange.sendResponseHeaders(204, -1);
-                return;
-            }
-            if ("/api/gudang/paket".equals(path)) {
-                if ("GET".equals(method)) {
-                    getAllPaket(exchange);
-                } else if ("POST".equals(method)) {
-                    createPaket(exchange);
-                } else {
-                    sendResponse(exchange, 405, new ErrorResponse("Method tidak diizinkan", 405));
-                }
-            } else if (path.startsWith("/api/gudang/paket/")) {
-                handleDetail(exchange, path);
-            } else {
-                sendResponse(exchange, 404, new ErrorResponse("Endpoint tidak ditemukan", 404));
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
-            sendResponse(exchange, 500, new ErrorResponse("Internal server error: " + e.getMessage(), 500));
+        if ("OPTIONS".equals(method)) {
+            handleOptions(exchange);
+            return;
         }
+        if ("/api/gudang/paket".equals(path)) {
+            if ("GET".equals(method)) {
+                getAllPaket(exchange);
+            } else if ("POST".equals(method)) {
+                createPaket(exchange);
+            } else {
+                sendResponse(exchange, 405, new ErrorResponse("Method tidak diizinkan", 405));
+            }
+        } else if (path.startsWith("/api/gudang/paket/")) {
+            handleDetail(exchange, path);
+        } else {
+            sendResponse(exchange, 404, new ErrorResponse("Endpoint tidak ditemukan", 404));
+        }
+    }
+
+    private int requireGudangAuth(HttpExchange exchange) {
+        String authHeader = exchange.getRequestHeaders().getFirst("Authorization");
+        io.jsonwebtoken.Claims claims = filter.AuthFilter.extractClaims(authHeader);
+        if (claims == null) {
+            throw new AuthException("Token tidak valid atau tidak ada");
+        }
+        if (!"PetugasGudang".equalsIgnoreCase(util.JwtUtil.getRole(claims))) {
+            throw new ForbiddenException("Hanya PetugasGudang yang dapat mengakses");
+        }
+        return util.JwtUtil.getUserId(claims);
     }
 
     private void handleDetail(HttpExchange exchange, String path) throws IOException {
         String[] parts = path.split("/");
         if (parts.length < 5) {
-            sendResponse(exchange, 400, new ErrorResponse("Format path tidak valid", 400));
-            return;
+            throw new ValidationException("Format path tidak valid");
         }
         String resi = parts[4];
         String action = parts.length > 5 ? parts[5] : "";
         String method = exchange.getRequestMethod();
 
-        // Check auth for all
-        String authHeader = exchange.getRequestHeaders().getFirst("Authorization");
-        io.jsonwebtoken.Claims claims = filter.AuthFilter.extractClaims(authHeader);
-        if (claims == null || !"PetugasGudang".equalsIgnoreCase(util.JwtUtil.getRole(claims))) {
-            sendResponse(exchange, 403, new ErrorResponse("Hanya PetugasGudang yang dapat mengakses", 403));
-            return;
-        }
-
-        int userId = util.JwtUtil.getUserId(claims);
+        int userId = requireGudangAuth(exchange);
 
         if ("transit".equals(action) && "PATCH".equals(method)) {
             updateTransit(exchange, resi, userId);
@@ -82,12 +81,7 @@ public class GudangController implements HttpHandler {
     }
 
     public void getAllPaket(HttpExchange exchange) throws IOException {
-        String authHeader = exchange.getRequestHeaders().getFirst("Authorization");
-        io.jsonwebtoken.Claims claims = filter.AuthFilter.extractClaims(authHeader);
-        if (claims == null || !"PetugasGudang".equalsIgnoreCase(util.JwtUtil.getRole(claims))) {
-            sendResponse(exchange, 403, new ErrorResponse("Hanya PetugasGudang yang dapat mengakses", 403));
-            return;
-        }
+        requireGudangAuth(exchange);
 
         String query = exchange.getRequestURI().getQuery();
         String statusFilter = null;
@@ -105,20 +99,13 @@ public class GudangController implements HttpHandler {
     }
 
     public void createPaket(HttpExchange exchange) throws IOException {
-        String authHeader = exchange.getRequestHeaders().getFirst("Authorization");
-        io.jsonwebtoken.Claims claims = filter.AuthFilter.extractClaims(authHeader);
-        if (claims == null || !"PetugasGudang".equalsIgnoreCase(util.JwtUtil.getRole(claims))) {
-            sendResponse(exchange, 403, new ErrorResponse("Hanya PetugasGudang yang dapat mengakses", 403));
-            return;
-        }
+        requireGudangAuth(exchange);
 
-        int userId = util.JwtUtil.getUserId(claims);
-        dto.PaketRequest req = JsonUtil.fromJson(readBody(exchange), dto.PaketRequest.class);
+        dto.PaketRequest req = HttpUtil.readAndParseBody(exchange, dto.PaketRequest.class);
 
         if (req == null || req.getNamaPenerima() == null || req.getAlamatAsal() == null ||
             req.getAlamatTujuan() == null || req.getBeratKg() <= 0 || req.getIdPengguna() == null) {
-            sendResponse(exchange, 400, new ErrorResponse("Semua field wajib diisi: id_pengguna, nama_penerima, alamat_asal, alamat_tujuan, berat_kg", 400));
-            return;
+            throw new ValidationException("Semua field wajib diisi: id_pengguna, nama_penerima, alamat_asal, alamat_tujuan, berat_kg");
         }
 
         String noResi = "RESI-" + System.currentTimeMillis();
@@ -144,43 +131,38 @@ public class GudangController implements HttpHandler {
             paket.setIdKurir(req.getIdKurir());
         }
 
-        if (manajemen.tambahPaket(paket)) {
-            sendResponse(exchange, 201, paketToResponse(paket));
-        } else {
-            sendResponse(exchange, 500, new ErrorResponse("Gagal membuat paket", 500));
+        if (!manajemen.tambahPaket(paket)) {
+            throw new exception.InternalException("Gagal membuat paket");
         }
+        sendResponse(exchange, 201, paketToResponse(paket));
     }
 
     private void updateTransit(HttpExchange exchange, String resi, int userId) throws IOException {
-        dto.PaketRequest req = JsonUtil.fromJson(readBody(exchange), dto.PaketRequest.class);
+        dto.PaketRequest req = HttpUtil.readAndParseBody(exchange, dto.PaketRequest.class);
         if (req == null || req.getStatusTerkini() == null || req.getPosTerkini() == null) {
-            sendResponse(exchange, 400, new ErrorResponse("Field status, lokasi_update, deskripsi_status wajib diisi", 400));
-            return;
+            throw new ValidationException("Field status, lokasi_update, deskripsi_status wajib diisi");
         }
 
         boolean success = manajemen.updatePosTransit(resi, req.getPosTerkini(), userId);
-        if (success) {
-            Paket paket = manajemen.cariPaketByResi(resi);
-            sendResponse(exchange, 200, paketToResponse(paket));
-        } else {
-            sendResponse(exchange, 404, new ErrorResponse("Paket tidak ditemukan: " + resi, 404));
+        if (!success) {
+            throw new NotFoundException("Paket tidak ditemukan: " + resi);
         }
+        Paket paket = manajemen.cariPaketByResi(resi);
+        sendResponse(exchange, 200, paketToResponse(paket));
     }
 
     private void assignKurir(HttpExchange exchange, String resi) throws IOException {
-        dto.PaketRequest req = JsonUtil.fromJson(readBody(exchange), dto.PaketRequest.class);
+        dto.PaketRequest req = HttpUtil.readAndParseBody(exchange, dto.PaketRequest.class);
         if (req == null || req.getIdKurir() == null) {
-            sendResponse(exchange, 400, new ErrorResponse("Field id_kurir wajib diisi", 400));
-            return;
+            throw new ValidationException("Field id_kurir wajib diisi");
         }
 
         boolean success = manajemen.assignKurir(resi, req.getIdKurir());
-        if (success) {
-            Paket paket = manajemen.cariPaketByResi(resi);
-            sendResponse(exchange, 200, paketToResponse(paket));
-        } else {
-            sendResponse(exchange, 404, new ErrorResponse("Paket tidak ditemukan atau kurir tidak valid: " + resi, 404));
+        if (!success) {
+            throw new NotFoundException("Paket tidak ditemukan atau kurir tidak valid: " + resi);
         }
+        Paket paket = manajemen.cariPaketByResi(resi);
+        sendResponse(exchange, 200, paketToResponse(paket));
     }
 
     private PaketResponse paketToResponse(Paket paket) {
@@ -199,22 +181,5 @@ public class GudangController implements HttpHandler {
         response.setBiayaPrioritas(paket.getBiayaPrioritas());
         response.setPosTerkini(paket.getPosTerkini());
         return response;
-    }
-
-    private String readBody(HttpExchange exchange) throws IOException {
-        return new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-    }
-
-    private void sendResponse(HttpExchange exchange, int statusCode, Object response) throws IOException {
-        String json = JsonUtil.toJson(response);
-        setCorsHeaders(exchange);
-        exchange.sendResponseHeaders(statusCode, json.getBytes(StandardCharsets.UTF_8).length);
-        try (OutputStream os = exchange.getResponseBody()) {
-            os.write(json.getBytes(StandardCharsets.UTF_8));
-        }
-    }
-
-    private void setCorsHeaders(HttpExchange exchange) {
-        controller.AppServer.setCorsHeaders(exchange);
     }
 }

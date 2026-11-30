@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import exception.InternalException;
+import exception.ValidationException;
 
 public class JsonUtil {
     private static final ObjectMapper mapper = new ObjectMapper();
@@ -19,15 +21,18 @@ public class JsonUtil {
         try {
             return mapper.writeValueAsString(obj);
         } catch (Exception e) {
-            throw new RuntimeException("Error serializing to JSON: " + e.getMessage(), e);
+            throw new InternalException("Error serializing to JSON", e);
         }
     }
 
     public static <T> T fromJson(String json, Class<T> clazz) {
+        if (json == null || json.isBlank()) {
+            throw new ValidationException("Request body tidak boleh kosong");
+        }
         try {
             return mapper.readValue(json, clazz);
         } catch (Exception e) {
-            throw new RuntimeException("Error deserializing from JSON: " + e.getMessage(), e);
+            throw new ValidationException("Format JSON tidak valid");
         }
     }
 

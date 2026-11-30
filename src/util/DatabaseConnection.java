@@ -8,11 +8,15 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Properties;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class DatabaseConnection {
+    private static final Logger LOGGER = Logger.getLogger(DatabaseConnection.class.getName());
+
     private static DatabaseConnection instance;
     private Connection connection;
-    private boolean connected = false;
+    private volatile boolean connected = false;
 
     private final String url;
     private final String user;
@@ -21,7 +25,6 @@ public class DatabaseConnection {
     private DatabaseConnection() {
         Properties env = loadEnv();
         
-        // Build DB_URL from components if not provided
         String dbUrl = env.getProperty("DB_URL");
         if (dbUrl == null || dbUrl.isEmpty()) {
             String host = env.getProperty("DB_HOST", "localhost");
@@ -29,18 +32,14 @@ public class DatabaseConnection {
             String name = env.getProperty("DB_NAME", "sipaket");
             dbUrl = "jdbc:mysql://" + host + ":" + port + "/" + name;
         } else if (!dbUrl.startsWith("jdbc:")) {
-            // If URL provided but missing jdbc: prefix
             dbUrl = "jdbc:" + dbUrl;
         }
         
         this.user = env.getProperty("DB_USER", "root");
         this.password = env.getProperty("DB_PASSWORD", "");
 
-        // Build final URL with proper SSL parameters for TiDB Cloud
         StringBuilder finalUrl = new StringBuilder(dbUrl);
         boolean hasQuery = dbUrl.contains("?");
-        
-        // Check if it's TiDB Cloud
         boolean isTiDB = dbUrl.contains("tidbcloud") || dbUrl.contains("tiDB") || dbUrl.contains("TiDB");
         
         if (!hasQuery) {
@@ -50,10 +49,8 @@ public class DatabaseConnection {
         }
         
         if (isTiDB) {
-            // TiDB Cloud requires SSL
             finalUrl.append("useSSL=true&requireSSL=true&verifyServerCertificate=true&enabledTLSProtocols=TLSv1.2,TLSv1.3");
         } else {
-            // Local MySQL can use insecure
             finalUrl.append("useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true");
         }
         
@@ -61,26 +58,33 @@ public class DatabaseConnection {
 
         try {
             Class.forName("com.mysql.cj.jdbc.Driver");
-            java.util.Properties connProps = new java.util.Properties();
+        } catch (ClassNotFoundException e) {
+            LOGGER.log(Level.SEVERE, "Driver MySQL tidak ditemukan di classpath", e);
+            throw new IllegalStateException("Driver MySQL (com.mysql.cj.jdbc.Driver) tidak ditemukan", e);
+        }
+
+        openConnection();
+    }
+
+    private void openConnection() {
+        try {
+            Properties connProps = new Properties();
             connProps.setProperty("user", user);
             connProps.setProperty("password", password);
             connProps.setProperty("connectTimeout", "10000");
             connProps.setProperty("socketTimeout", "10000");
             this.connection = DriverManager.getConnection(url, connProps);
             this.connected = true;
-        } catch (ClassNotFoundException e) {
-            System.err.println("[Database] Driver MySQL tidak ditemukan: " + e.getMessage());
-            this.connected = false;
+            LOGGER.info("Koneksi database berhasil");
         } catch (SQLException e) {
-            System.err.println("[Database] Gagal koneksi: " + e.getMessage());
             this.connected = false;
+            LOGGER.log(Level.SEVERE, "Gagal koneksi ke database: " + e.getMessage());
         }
     }
 
     private Properties loadEnv() {
         Properties props = new Properties();
         
-        // 1. First priority: System environment variables (Render, production)
         String dbUrl = System.getenv("DB_URL");
         String dbHost = System.getenv("DB_HOST");
         String dbPort = System.getenv("DB_PORT");
@@ -99,11 +103,9 @@ public class DatabaseConnection {
         if (jwtSecret != null) props.setProperty("JWT_SECRET", jwtSecret);
         if (jwtExp != null) props.setProperty("JWT_EXPIRATION_MS", jwtExp);
         
-        // 2. Second priority: .env file (local development)
         try (InputStream input = Files.newInputStream(Paths.get(".env"))) {
             Properties fileProps = new Properties();
             fileProps.load(input);
-            // Only set if not already set by system env
             if (dbUrl == null) props.setProperty("DB_URL", fileProps.getProperty("DB_URL", ""));
             if (dbHost == null) props.setProperty("DB_HOST", fileProps.getProperty("DB_HOST", "localhost"));
             if (dbPort == null) props.setProperty("DB_PORT", fileProps.getProperty("DB_PORT", "3306"));
@@ -113,7 +115,7 @@ public class DatabaseConnection {
             if (jwtSecret == null) props.setProperty("JWT_SECRET", fileProps.getProperty("JWT_SECRET", "default-secret-key-change-me-in-production"));
             if (jwtExp == null) props.setProperty("JWT_EXPIRATION_MS", fileProps.getProperty("JWT_EXPIRATION_MS", "86400000"));
         } catch (IOException e) {
-            System.err.println("[Config] File .env tidak ditemukan, menggunakan system env: " + e.getMessage());
+            LOGGER.log(Level.INFO, "File .env tidak ditemukan, menggunakan system env");
         }
         
         return props;
@@ -130,35 +132,31 @@ public class DatabaseConnection {
         return instance;
     }
 
-    public Connection getConnection() {
-        if (!connected) {
-            return null;
-        }
+    public synchronized Connection getConnection() {
         try {
-            if (connection == null || connection.isClosed()) {
-                connection = DriverManager.getConnection(url, user, password);
-                connected = true;
+            if (connection == null || connection.isClosed() || !connection.isValid(2)) {
+                LOGGER.warning("Koneksi database tidak valid, mencoba reconnect...");
+                openConnection();
             }
         } catch (SQLException e) {
-            System.err.println("[Database] Gagal mendapatkan koneksi: " + e.getMessage());
-            connected = false;
-            return null;
+            LOGGER.log(Level.SEVERE, "Gagal mendapatkan koneksi: " + e.getMessage());
+            openConnection();
         }
-        return connection;
+        return connected ? connection : null;
     }
 
     public boolean isConnected() {
         return connected;
     }
 
-    public void closeConnection() {
+    public synchronized void closeConnection() {
         try {
             if (connection != null && !connection.isClosed()) {
                 connection.close();
-                System.out.println("[Database] Koneksi ditutup.");
+                LOGGER.info("Koneksi database ditutup.");
             }
         } catch (SQLException e) {
-            System.err.println("[Database] Error menutup koneksi: " + e.getMessage());
+            LOGGER.log(Level.WARNING, "Error menutup koneksi: " + e.getMessage());
         }
         connected = false;
     }

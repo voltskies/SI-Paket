@@ -311,6 +311,8 @@ public class MainFrameGUI extends JFrame {
                     txtInputResi.setText("RESI-00" + (manajemen.getDaftarPaket().size() + 1));
                 } catch (NumberFormatException ex) {
                     JOptionPane.showMessageDialog(MainFrameGUI.this, "Berat barang harus berupa angka (contoh: 2.5)!", "Format Error", JOptionPane.ERROR_MESSAGE);
+                } catch (exception.InternalException | exception.DatabaseException ex) {
+                    JOptionPane.showMessageDialog(MainFrameGUI.this, ex.getMessage(), "Database Error", JOptionPane.ERROR_MESSAGE);
                 }
             }
         });
@@ -326,12 +328,15 @@ public class MainFrameGUI extends JFrame {
                 }
                 String resi = (String) modelTabelAdmin.getValueAt(selectedRow, 0);
                 String posBaru = (String) cmbPosTransit.getSelectedItem();
-
-                Paket p = manajemen.cariPaketByResi(resi);
-                if (p != null) {
-                    p.updatePosTransit(posBaru);
-                    JOptionPane.showMessageDialog(MainFrameGUI.this, "Pos transit diperbarui ke: " + posBaru, "Sukses", JOptionPane.INFORMATION_MESSAGE);
-                    refreshDataTabel();
+                try {
+                    Paket p = manajemen.cariPaketByResi(resi);
+                    if (p != null) {
+                        p.updatePosTransit(posBaru);
+                        JOptionPane.showMessageDialog(MainFrameGUI.this, "Pos transit diperbarui ke: " + posBaru, "Sukses", JOptionPane.INFORMATION_MESSAGE);
+                        refreshDataTabel();
+                    }
+                } catch (exception.InternalException | exception.DatabaseException ex) {
+                    JOptionPane.showMessageDialog(MainFrameGUI.this, ex.getMessage(), "Database Error", JOptionPane.ERROR_MESSAGE);
                 }
             }
         });
@@ -346,11 +351,15 @@ public class MainFrameGUI extends JFrame {
                     return;
                 }
                 String resi = (String) modelTabelAdmin.getValueAt(selectedRow, 0);
-                Paket p = manajemen.cariPaketByResi(resi);
-                if (p != null) {
-                    manajemen.hapusPaket(resi);
-                    JOptionPane.showMessageDialog(MainFrameGUI.this, "Paket berhasil dihapus.", "Sukses", JOptionPane.INFORMATION_MESSAGE);
-                    refreshDataTabel();
+                try {
+                    Paket p = manajemen.cariPaketByResi(resi);
+                    if (p != null) {
+                        manajemen.hapusPaket(resi);
+                        JOptionPane.showMessageDialog(MainFrameGUI.this, "Paket berhasil dihapus.", "Sukses", JOptionPane.INFORMATION_MESSAGE);
+                        refreshDataTabel();
+                    }
+                } catch (exception.InternalException | exception.DatabaseException ex) {
+                    JOptionPane.showMessageDialog(MainFrameGUI.this, ex.getMessage(), "Database Error", JOptionPane.ERROR_MESSAGE);
                 }
             }
         });
@@ -360,34 +369,38 @@ public class MainFrameGUI extends JFrame {
 
     // refresh tabel
     public void refreshDataTabel() {
-        modelTabelAdmin.setRowCount(0);
-        for (Paket p : manajemen.getDaftarPaket()) {
-            Object[] row = {
-                p.getNoResi(),
-                p.getNamaPenerima(),
-                p.getDetailLayanan(),
-                p.getBeratKg() + " Kg",
-                p.getPosTerkini(),
-                p.getStatusTerkini()
-            };
-            modelTabelAdmin.addRow(row);
-        }
+        try {
+            modelTabelAdmin.setRowCount(0);
+            for (Paket p : manajemen.getDaftarPaket()) {
+                Object[] row = {
+                    p.getNoResi(),
+                    p.getNamaPenerima(),
+                    p.getDetailLayanan(),
+                    p.getBeratKg() + " Kg",
+                    p.getPosTerkini(),
+                    p.getStatusTerkini()
+                };
+                modelTabelAdmin.addRow(row);
+            }
 
-        // refresh tabel kurir
-        modelTabelKurir.setRowCount(0);
-        Kurir kurirAktif = (Kurir) cmbKurirLogin.getSelectedItem();
-        if (kurirAktif != null) {
-                    for (Paket p : manajemen.getDaftarPaket()) {
-                        if (p.getKurirPengantar() != null && p.getKurirPengantar().getIdPengguna() == kurirAktif.getIdPengguna()) {
-                            Object[] row = {
-                                p.getNoResi(),
-                                p.getNamaPenerima(),
-                                p.getAlamatTujuan(),
-                                p.getStatusTerkini()
-                            };
-                            modelTabelKurir.addRow(row);
-                        }
+            // refresh tabel kurir
+            modelTabelKurir.setRowCount(0);
+            Kurir kurirAktif = (Kurir) cmbKurirLogin.getSelectedItem();
+            if (kurirAktif != null) {
+                for (Paket p : manajemen.getDaftarPaket()) {
+                    if (p.getKurirPengantar() != null && p.getKurirPengantar().getIdPengguna() == kurirAktif.getIdPengguna()) {
+                        Object[] row = {
+                            p.getNoResi(),
+                            p.getNamaPenerima(),
+                            p.getAlamatTujuan(),
+                            p.getStatusTerkini()
+                        };
+                        modelTabelKurir.addRow(row);
                     }
+                }
+            }
+        } catch (exception.InternalException | exception.DatabaseException ex) {
+            JOptionPane.showMessageDialog(MainFrameGUI.this, ex.getMessage(), "Database Error", JOptionPane.ERROR_MESSAGE);
         }
     }
 

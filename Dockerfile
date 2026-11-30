@@ -13,7 +13,7 @@ COPY MainApp.java ./
 
 # Compile
 RUN mkdir -p bin && \
-    javac -cp "lib/*:src" -d bin src/**/*.java MainApp.java
+    javac -cp "lib/*" -d bin $(find src -name '*.java') MainApp.java
 
 # Stage 2: Runtime
 FROM eclipse-temurin:21-jre-alpine
