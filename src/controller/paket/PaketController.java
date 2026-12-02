@@ -50,6 +50,13 @@ public class PaketController extends BaseController {
                     sendResponse(exchange, 404, new ErrorResponse("Endpoint tidak ditemukan", 404));
                 }
                 break;
+            case "PATCH":
+                if (path.matches("^/api/paket/[^/]+/konfirmasi-terima$")) {
+                    konfirmasiTerima(exchange);
+                } else {
+                    sendResponse(exchange, 404, new ErrorResponse("Endpoint tidak ditemukan", 404));
+                }
+                break;
             case "OPTIONS":
                 handleOptions(exchange);
                 break;
@@ -184,6 +191,48 @@ public class PaketController extends BaseController {
             throw new NotFoundException("Paket tidak ditemukan: " + resi);
         }
         sendResponse(exchange, 200, paketToResponse(paket));
+    }
+
+    public void konfirmasiTerima(HttpExchange exchange) throws IOException {
+        String authHeader = exchange.getRequestHeaders().getFirst("Authorization");
+        io.jsonwebtoken.Claims claims = filter.AuthFilter.extractClaims(authHeader);
+        if (claims == null) {
+            throw new AuthException("Token tidak valid atau tidak ada");
+        }
+
+        int userId = util.JwtUtil.getUserId(claims);
+        String role = util.JwtUtil.getRole(claims);
+        if (!"User".equalsIgnoreCase(role)) {
+            throw new ForbiddenException("Hanya User yang dapat mengonfirmasi penerimaan paket");
+        }
+
+        String path = exchange.getRequestURI().getPath();
+        String[] parts = path.split("/");
+        String resi = parts.length >= 5 ? parts[3] : "";
+        if (resi.isEmpty()) {
+            throw new ValidationException("Nomor resi tidak valid");
+        }
+
+        Paket paket = manajemen.cariPaketByResi(resi);
+        if (paket == null) {
+            throw new NotFoundException("Paket tidak ditemukan: " + resi);
+        }
+        if (paket.getIdPengguna() != userId) {
+            throw new ForbiddenException("Paket ini bukan milik Anda");
+        }
+        if ("Selesai".equalsIgnoreCase(paket.getStatusTerkini())) {
+            throw new ValidationException("Paket sudah dikonfirmasi selesai");
+        }
+
+        String lokasi = paket.getAlamatTujuan() != null ? paket.getAlamatTujuan() : "Tujuan";
+        boolean success = manajemen.updateStatusPaket(
+                resi, "Selesai", userId, lokasi, "Paket dikonfirmasi diterima oleh pengguna");
+        if (!success) {
+            throw new exception.InternalException("Gagal mengonfirmasi penerimaan paket");
+        }
+
+        Paket updated = manajemen.cariPaketByResi(resi);
+        sendResponse(exchange, 200, paketToResponse(updated));
     }
 
     private PaketResponse paketToResponse(Paket paket) {
