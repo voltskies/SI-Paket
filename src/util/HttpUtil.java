@@ -67,13 +67,7 @@ public class HttpUtil {
 
     public static void setCorsHeaders(HttpExchange exchange) {
         String origin = exchange.getRequestHeaders().getFirst("Origin");
-        String allowedOrigin;
-        
-        if (origin != null && (origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:"))) {
-            allowedOrigin = origin;
-        } else {
-            allowedOrigin = origin != null ? origin : "*";
-        }
+        String allowedOrigin = origin != null ? origin : "*";
         
         exchange.getResponseHeaders().add("Access-Control-Allow-Origin", allowedOrigin);
         exchange.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");

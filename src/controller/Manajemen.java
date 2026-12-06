@@ -133,6 +133,11 @@ public class Manajemen {
         Connection conn = getConn();
         final boolean[] result = {false};
         TransactionUtil.executeInTransaction(conn, tx -> {
+            Paket paket = paketDAO.findByResi(noResi);
+            if (paket != null && "Selesai".equalsIgnoreCase(paket.getStatusTerkini())) {
+                result[0] = false;
+                return;
+            }
             boolean updated = paketDAO.updateStatus(noResi, status, tx);
             if (updated) {
                 riwayatDAO.insert(new RiwayatPelacakan(noResi, idUser, deskripsi, lokasi), tx);
@@ -143,6 +148,10 @@ public class Manajemen {
     }
 
     public boolean assignKurir(String noResi, int idKurir) {
+        Paket paket = paketDAO.findByResi(noResi);
+        if (paket != null && "Selesai".equalsIgnoreCase(paket.getStatusTerkini())) {
+            return false;
+        }
         return paketDAO.updateKurir(noResi, idKurir);
     }
 
@@ -150,6 +159,11 @@ public class Manajemen {
         Connection conn = getConn();
         final boolean[] result = {false};
         TransactionUtil.executeInTransaction(conn, tx -> {
+            Paket paket = paketDAO.findByResi(noResi);
+            if (paket != null && "Selesai".equalsIgnoreCase(paket.getStatusTerkini())) {
+                result[0] = false;
+                return;
+            }
             boolean updated = paketDAO.updatePosTransit(noResi, posBaru, tx);
             if (updated) {
                 riwayatDAO.insert(new RiwayatPelacakan(noResi, idPetugas, "Paket transit di " + posBaru, posBaru), tx);
